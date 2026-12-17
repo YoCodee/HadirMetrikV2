@@ -1,0 +1,514 @@
+# HadirMetrik — Milestone & Implementation Roadmap
+
+**Versi:** 1.3  
+**Status:** Phase 1–3 MVP, Phase 4 backend, dan Phase 5 backend selesai; integrasi Flutter M5 menjadi slice berikutnya  
+**Prioritas saat ini:** Integrasi Flutter Phase 5, lalu notifikasi in-app dan penguatan face recognition  
+**Arsitektur:** Flutter mobile + Laravel modular monolith + PostgreSQL; face-recognition service terpisah hanya jika diperlukan.
+
+---
+
+## 0. Versi Teknologi
+
+| Lapisan     | Teknologi        | Versi target         | Terverifikasi |
+|-------------|------------------|----------------------|---------------|
+| Runtime     | PHP              | ^8.3 (`composer.json`) | 8.5.8       |
+| Framework   | Laravel          | ^13.17               | 13.37.0       |
+| Auth        | Laravel Sanctum  | ^4.0                 | 4.3.3         |
+| Mobile      | Flutter          | 3.47.x (stable)      | Belum — repo mobile terpisah |
+| Bahasa UI   | Dart             | 3.13.x (ikut Flutter)| Belum — repo mobile terpisah |
+| Database    | PostgreSQL       | 17+                  | 18.4 (lokal)  |
+
+> Kolom **Terverifikasi** berasal dari `composer.lock`, `php artisan about`, dan
+> `psql --version` di mesin development. Versi mobile ditetapkan oleh tim Flutter
+> setelah repo mobile dibuat.
+
+---
+
+## 1. Prinsip Pengerjaan
+
+1. Kerjakan satu **vertical slice** sampai berfungsi dari UI Flutter, REST API Laravel, database, hingga pengujian. Jangan menyelesaikan seluruh UI atau seluruh backend secara terpisah sebelum integrasi pertama.
+2. Backend adalah sumber kebenaran untuk autentikasi, otorisasi, status presensi, approval, dan data gaji.
+3. Kunci kontrak API sebelum implementasi Flutter dan Laravel berjalan paralel.
+4. Bangun fitur berdasarkan dependensi: autentikasi dan identitas karyawan lebih dulu, lalu presensi, kemudian fitur administrasi lainnya.
+5. Wajah, lokasi, dan data gaji membutuhkan kontrol privasi serta pengujian khusus; jangan menunda aspek keamanan sampai tahap akhir.
+
+## 2. Ringkasan Phase dan Milestone
+
+| Phase | Milestone | Hasil utama | Prioritas |
+|---|---|---|---|
+| 0 | Fondasi proyek dan kontrak API | Repository, environment lokal, struktur backend, kontrak API minimum | Wajib |
+| 1 | **M1 — Authentication MVP** | Register, login, session restoration, `/me`, logout, token aman | **Backend selesai; Flutter menyusul** |
+| 2 | M2 — Identitas karyawan dan akses berbasis peran | Profil karyawan, role/permission dasar, pengelolaan akun karyawan | Tinggi |
+| 3 | M3 — Presensi inti | Check-in/out online, jadwal, lokasi, riwayat dan koreksi | Tinggi |
+| 4 | M4 — Verifikasi wajah dan offline sync | Enrollment, evaluasi face verification, outbox lokal, sinkronisasi idempotent | Tinggi |
+| 5 | M5 — Manajemen tugas | Pembuatan tugas, assignment, progres, checklist, bukti dan review | Menengah |
+| 6 | M6 — Cuti, izin, dan lembur | Pengajuan, lampiran bila diperlukan, approval, riwayat status | Menengah |
+| 7 | M7 — Transparansi gaji | Daftar periode, komponen gaji, slip gaji dan pembatasan akses | Menengah |
+| 8 | M8 — Dashboard dan monitoring HR | Ringkasan presensi, keterlambatan, peta/lokasi sesuai kebijakan, antrean approval | Menengah |
+| 9 | M9 — Production readiness | Security review, load test, backup/restore, monitoring dan deployment | Wajib sebelum produksi |
+
+**Catatan urutan:** Presensi online dapat dimulai setelah autentikasi dan identitas karyawan siap. Face recognition dan offline sync berkaitan erat dengan presensi, tetapi jangan menganggap hasil AI di perangkat sebagai bukti yang otomatis tepercaya.
+
+---
+
+## 3. Phase 0 — Fondasi Proyek dan Kontrak API
+
+### Tujuan
+Menyiapkan alur kerja minimum supaya Flutter dan Laravel bisa dikembangkan dan diuji secara terintegrasi.
+
+### Pekerjaan
+- [x] Tentukan versi PHP/Laravel, Flutter/Dart, dan PostgreSQL yang dipakai tim. — Backend terverifikasi (PHP 8.5.8, Laravel 13.37.0, Sanctum 4.3.3, PostgreSQL 18.4); versi Flutter/Dart menunggu repo mobile.
+- [x] Siapkan repository backend dan mobile sesuai pembagian tanggung jawab. — Repo backend ini aktif; repo mobile dikelola terpisah.
+- [x] Siapkan `.env.example`; jangan commit file `.env` atau credential. — `.env` masuk `.gitignore`; tidak ada secret di repo.
+- [x] Pastikan Laravel terhubung ke PostgreSQL. — `php artisan migrate:status` semua migrasi `Ran` di connection `pgsql`.
+- [x] Tetapkan prefix API `/api/v1`.
+- [x] Tambahkan endpoint health check untuk membedakan service hidup dari database/API bermasalah. — `GET /api/v1/health` (200 sehat, 503 degraded).
+- [x] Buat dokumentasi OpenAPI minimum untuk auth. — `docs/openapi/auth.yaml` + panduan `docs/openapi/README.md`.
+- [x] Tentukan format response sukses dan error yang konsisten. — `App\Shared\Http\ApiResponse` (`success`/`message`/`data`/`errors`); sejak Phase 1 kelas ini tinggal di `app/Shared`.
+
+### Definition of Done
+- [x] Backend dapat dijalankan lokal dan koneksi database terverifikasi (`php artisan serve` + `GET /api/v1/health` mengembalikan `database: connected`).
+- [ ] Flutter dapat mengirim HTTP request ke backend lokal.
+- [x] Kontrak auth dipahami oleh developer Flutter dan backend (OpenAPI di `docs/openapi/auth.yaml`).
+- [x] Tidak ada secret yang disimpan di repository (`composer.json` tidak punya `minimum-stability` dev, `.env` tidak di-commit).
+
+> Satu-satunya item Phase 0 yang belum tertutup adalah verifikasi HTTP request dari Flutter.
+> Item ini hanya bisa diselesaikan setelah repo mobile dibuat; sampai saat itu backend
+> menyediakan `/api/v1/health`, CORS, dan OpenAPI sebagai acuan kontrak.
+
+---
+
+## 4. Phase 1 — M1: Authentication MVP (Backend Selesai)
+
+### Tujuan
+Karyawan dapat mendaftar/aktivasi akun, login, tetap login setelah aplikasi ditutup, melihat identitas akun aktif, dan logout.
+
+### Keputusan registrasi
+
+HadirMetrik adalah aplikasi internal karyawan, sehingga **hindari registrasi publik yang langsung memberikan akses ke aplikasi**. Rekomendasi untuk MVP:
+
+1. Data karyawan dibuat lebih dahulu oleh HR/admin atau melalui seeder awal.
+2. Karyawan mendaftar menggunakan nomor karyawan, email kerja, password, dan kode undangan/aktivasi yang valid.
+3. Backend memverifikasi bahwa karyawan tersebut memang sudah terdaftar dan belum memiliki akun.
+4. Role ditetapkan oleh backend, bukan dipilih dari form registrasi.
+5. Akun hanya diaktifkan sesuai hasil verifikasi/aktivasi yang ditetapkan.
+
+Jika layanan email/OTP belum siap, gunakan kode undangan terbatas untuk development atau status `pending_verification`/`pending_approval`; jangan membuka pendaftaran bebas untuk akun aktif. Buat akun HR awal menggunakan seeder/command yang membaca credential dari environment, bukan credential hard-coded di source control.
+
+### Backend Laravel — pekerjaan
+
+- [x] Pasang dan konfigurasi Laravel Sanctum untuk API token mobile.
+- [x] Buat/validasi struktur `users`, `employees`, role atau permission dasar, dan relasinya.
+- [x] Implementasikan `POST /api/v1/register`.
+- [x] Implementasikan `POST /api/v1/login`.
+- [x] Implementasikan `GET /api/v1/me` dengan autentikasi.
+- [x] Implementasikan `POST /api/v1/logout` untuk mencabut token saat ini.
+- [x] Tambahkan validasi payload, respons error, rate limiting login/register, dan pencatatan peristiwa keamanan yang relevan.
+- [x] Pastikan API tidak menerima `role`, `is_admin`, atau status istimewa dari payload registrasi.
+- [x] Buat seeder data awal untuk pengujian lokal: akun HR, satu karyawan, dan/atau invitation code development.
+- [x] Tambahkan automated feature tests untuk register, login, `/me`, logout, dan akses tidak sah.
+
+### Status implementasi backend (selesai)
+
+Seluruh item backend di atas sudah dikerjakan, diuji, dan di-commit pada commit
+`4d61000` di branch `feature/auth-modular-monolith` (PR #3, base
+`feature/phase-0-foundation`).
+
+- **Struktur:** modular monolith `app/Modules/{Identity,Employees,Audit}` +
+  `app/Shared`. Tiap modul punya `Contracts/`, `Application/`, `Infrastructure/`,
+  `Http/`, dan `[Module]ServiceProvider`. Route tetap terpusat di `routes/` dan
+  migration tetap di `database/migrations/`. Keputusan dicatat di
+  `docs/adr/0001-modular-monolith-module-contracts.md`.
+- **Batas modul:** lintas modul hanya lewat `Contracts`; data lintas modul berupa
+  readonly DTO, bukan model Eloquent. Ditegakkan otomatis oleh
+  `tests/Architecture/ModuleBoundaryTest.php` (tanpa dependency baru).
+- **Port framework:** Sanctum, hashing, dan transaksi DB berada di balik port
+  (`TokenIssuer`, `PasswordHasher`, `TransactionManager`) dengan implementasi di
+  `Infrastructure/Services`.
+- **Endpoint:** `POST /api/v1/register`, `POST /api/v1/login`, `GET /api/v1/me`,
+  `POST /api/v1/logout` — bentuk respons tetap sesuai `docs/openapi/auth.yaml`.
+- **Perilaku baru di atas Phase 0:**
+  - kolom `users.role`; registrasi **selalu** menetapkan `role=employee` dari
+    backend (field `role`/`is_admin` pada payload diabaikan);
+  - register memverifikasi `employee_number` cocok dengan record HR;
+  - kode undangan dikonsumsi secara atomik di dalam transaksi;
+  - tabel `security_events` mencatat `register.succeeded`, `login.succeeded`,
+    `login.failed`, dan `logout`.
+- **Seeder:** password wajib dari environment (`SEED_ADMIN_PASSWORD`,
+  `SEED_EMPLOYEE_PASSWORD`); tidak ada credential hard-coded. Variabel `SEED_*`
+  didokumentasikan di `.env.example`.
+- **Pengujian:** `php artisan test` → 26 tes / 83 assertion lulus; `pint --test`
+  lulus. Uji manual pada PostgreSQL nyata: register `200`, `employee_number`
+  salah `422`, kode undangan terpakai `422`, akun sudah ada `409`, login `200`,
+  password salah `401`, `/me` `200`, logout `200`, `/me` setelah logout `401`,
+  health `200`.
+
+Item yang **belum** selesai murni ada di sisi Flutter (lihat bagian Flutter dan
+Definition of Done di bawah).
+
+### Flutter — pekerjaan
+
+- [ ] Buat halaman Register dan Login.
+- [ ] Buat `ApiClient` terpusat dengan base URL dari konfigurasi environment.
+- [ ] Buat model request/response auth dan `AuthRepository`.
+- [ ] Hubungkan form dengan endpoint API; tampilkan loading, validasi, dan error dari server.
+- [ ] Simpan token melalui secure storage perangkat, bukan `SharedPreferences` atau penyimpanan teks biasa.
+- [ ] Saat aplikasi dibuka, pulihkan sesi dengan memeriksa token dan memanggil `/me`.
+- [ ] Buat state yang jelas: `unauthenticated`, `authenticating`, `authenticated`, dan `error`.
+- [ ] Implementasikan logout, hapus token lokal, dan arahkan ke halaman login.
+- [ ] Jangan menyimpan password setelah login.
+
+### Kontrak endpoint minimum
+
+> Kontrak final dan skema request/response ada di `docs/openapi/auth.yaml`.
+> Bagian ini hanya ringkasan agar mudah dibaca dari roadmap.
+
+#### `POST /api/v1/register`
+
+Payload:
+
+```json
+{
+  "employee_number": "EMP-0001",
+  "work_email": "employee@example.com",
+  "password": "example-password",
+  "password_confirmation": "example-password",
+  "invitation_code": "one-time-code"
+}
+```
+
+`work_email` harus cocok dengan data karyawan di tabel `employees`, dan
+`invitation_code` harus kode yang belum dipakai. Nama field dan formatnya sudah
+dikunci di `docs/openapi/auth.yaml`. Nilai contoh bersifat fiktif.
+
+Kebijakan saat ini: akun yang lolos verifikasi langsung aktif dan menerima
+token. Jika kelak alur aktivasi diubah, jangan mengembalikan token sesi penuh
+untuk akun yang belum diizinkan masuk.
+
+#### `POST /api/v1/login`
+
+```json
+{
+  "email": "employee@example.com",
+  "password": "example-password",
+  "device_name": "android-device"
+}
+```
+
+Respons sukses:
+
+```json
+{
+  "success": true,
+  "message": "Login berhasil.",
+  "data": {
+    "token": "opaque-api-token",
+    "token_type": "Bearer",
+    "user": {
+      "id": 2,
+      "name": "Employee Example",
+      "email": "employee@example.com"
+    }
+  }
+}
+```
+
+Token asli tidak boleh ditulis ke log. Bentuk respons sudah dikunci di
+`docs/openapi/auth.yaml`; tambahan field (mis. `role`) harus lewat perubahan
+kontrak.
+
+#### `GET /api/v1/me`
+
+Header:
+
+```http
+Authorization: Bearer <token>
+Accept: application/json
+```
+
+Mengembalikan identitas pengguna yang sedang login, bukan profil yang dipilih
+melalui ID dari klien.
+
+#### `POST /api/v1/logout`
+
+Mencabut token yang sedang digunakan. Flutter kemudian menghapus token dari
+secure storage.
+
+### Definition of Done — Authentication MVP
+
+M1 dianggap selesai apabila:
+
+- [x] Register berhasil dengan data karyawan/invitation yang valid.
+- [x] Register ditolak untuk karyawan yang tidak dikenal, email tidak cocok, undangan tidak valid, atau akun yang sudah terdaftar.
+- [x] Pengguna bisa login dengan credential yang benar.
+- [x] Password salah menghasilkan error yang aman dan tidak membocorkan apakah akun tertentu ada.
+- [x] Endpoint terlindungi menolak request tanpa token atau dengan token tidak valid.
+- [x] `/me` hanya mengembalikan identitas pengguna terautentikasi.
+- [ ] Token tersimpan aman dan sesi dapat dipulihkan setelah aplikasi ditutup/dibuka kembali. _(sisi Flutter)_
+- [ ] Logout mencabut token dan membersihkan penyimpanan lokal. _(pencabutan token backend selesai; pembersihan storage menyusul di Flutter)_
+- [x] Role ditetapkan di backend dan tidak dapat dinaikkan melalui payload.
+- [ ] Feature tests backend dan alur utama Flutter lulus. _(feature tests backend lulus: 26 tes; alur Flutter belum ada)_
+- [ ] Flutter terhubung ke API Laravel yang berjalan di lingkungan development, bukan data dummy saja.
+
+### Urutan implementasi untuk mempercepat hasil
+
+1. Definisikan request/response auth dan kebijakan registrasi. ✅
+2. Siapkan migration, model `User`/`Employee`, Sanctum, dan seeder akun uji. ✅ (modul `Identity`/`Employees`)
+3. Implementasikan login, `/me`, logout, lalu tes dengan Postman/HTTP client. ✅
+4. Implementasikan register dan aturan aktivasi. ✅
+5. Integrasikan Flutter: login → simpan token → `/me` → auto-restore → logout. ⬜
+6. Tambahkan register UI dan integrasikan ke backend. ⬜
+7. Uji error, token kedaluwarsa/tidak valid, dan restart aplikasi. ⬜
+
+Urutan ini memprioritaskan jalur login yang berfungsi sesegera mungkin tanpa menunda aturan keamanan registrasi.
+
+---
+
+## 5. Phase 2 — M2: Identitas Karyawan dan Akses Berbasis Peran
+
+### Pekerjaan
+- [x] Lengkapi profil karyawan, status aktif/nonaktif, nomor karyawan, divisi, dan jabatan sesuai kebutuhan. _(`GET/PATCH /me/profile`, detail karyawan HR)_
+- [x] Definisikan permission karyawan dan HR. _(role `employee`/`hr`/`admin` + middleware `hr.role`)_
+- [x] Buat endpoint profil diri dan pembaruan field yang diizinkan. _(`EmployeeProfileController`, `UpdateEmployeeProfileRequest`)_
+- [x] HR hanya dapat membaca/mengubah data sesuai scope kewenangannya. _(endpoint `/hr/*` ditolak untuk role employee)_
+- [x] Tentukan alur aktivasi, penonaktifan, dan reset akun. _(invitation, accept/set-password, resend/revoke, reset password HR)_
+
+### Definition of Done
+Akun pengguna terhubung ke satu data karyawan yang valid; akun nonaktif tidak dapat mengakses fitur terlindungi; kontrol akses diuji di sisi API.
+
+### Status penutupan — 2026-11-03
+Phase 2 dinyatakan selesai berdasarkan implementasi dan test yang sudah ada; sebelumnya hanya belum dicentang di dokumen ini.
+
+---
+
+## 6. Phase 3 — M3: Presensi Inti
+
+### Pekerjaan
+- [x] Jadwal/shift dan aturan keterlambatan. _(MVP: daftar shift aktif dari tabel `shifts`; perhitungan keterlambatan belum)_
+- [x] Lokasi kerja dan kebijakan geofence, jika diwajibkan. _(MVP: indikator area di Flutter; enforcement server-side belum)_
+- [x] Check-in dan check-out online. _(`POST /clock-in`, `POST /clock-out`, tersimpan di `clock_records`)_
+- [x] Riwayat presensi. _(`GET /clock`, `GET /history`)_
+- [x] Validasi duplikasi, urutan check-in/out, zona waktu, dan batas jadwal. _(MVP: duplikasi & urutan divalidasi; zona waktu & batas jadwal belum)_
+- [x] Workflow koreksi presensi dengan audit log. _(MVP: `PATCH /history/{id}/correction` → `pending_review`; audit log belum)_
+
+### Definition of Done
+Presensi online bisa dilakukan end-to-end; aturan bisnis divalidasi server-side; retry tidak menciptakan catatan ganda; HR dapat meninjau dan mengoreksi melalui workflow yang terotorisasi.
+
+### Status penutupan — 2026-11-01
+Phase 3 ditutup sebagai **MVP vertical slice** (backend + Flutter):
+
+- **Backend** (`hadirmetrik-backend`, PR #21): `POST /clock-in`, `POST /clock-out`, `GET /clock`, `GET /schedule`, `GET /history`, `PATCH /history/{id}/correction`; model `ClockRecord` + migrasi `clock_records`.
+- **Flutter** (`HadirMetrik`, PR #9 + #11): `ClockScreen`, `recordClock()` async ke API, method API `clockIn/clockOut/getSchedule/getHistory/correctHistory`.
+- **Verifikasi**: `php artisan test` lulus; `flutter analyze` 0 error; `flutter build apk --debug` sukses.
+- **Ditunda**: enforcement geofence server-side, aturan keterlambatan, batas jadwal, dan audit log koreksi (kandidat Phase 4/8).
+
+---
+
+## 7. Phase 4 — M4: Verifikasi Wajah dan Offline Sync
+
+### Pekerjaan
+- [ ] Pilih pendekatan inferensi di perangkat, server, atau hybrid melalui evaluasi teknis.
+- [x] Definisikan proses enrollment, versioning, revocation, dan deletion template wajah. _(backend: `face_templates`, `face_enrollment_requests`, `/face/*`)_
+- [ ] Evaluasi face match dan liveness/anti-spoofing sebelum digunakan untuk keputusan produksi.
+- [x] Tambahkan local database/outbox untuk event presensi. _(backend: `attendance_sync_batches`, `attendance_sync_events`; Flutter: `lib/outbox.dart` di atas `shared_preferences`)_
+- [x] Implementasikan batch sync, idempotency key, dan hasil per event. _(backend + `AppState.flushOutbox`; batch key dipakai ulang sampai semua event dijawab server, respons tidak lengkap dipolling lewat `GET /sync/attendance/{id}`)_
+- [x] Tambahkan retry otomatis dengan backoff di klien. _(Flutter: backoff berbatas, error per event, urutan kausal; flush dipicu saat aplikasi dibuka, setelah login, saat membuka Profil/layar absen, dan lewat tombol manual)_
+- [x] Tentukan status `pending_sync`, `synced`, `pending_review`, `rejected`, dan `sync_failed`. _(`attendance_sync_events.status` + `clock_records.status`; `pending_review` dianggap final untuk outbox karena server sudah menyimpan event)_
+- [x] Uji offline, app restart, timeout, duplikasi batch, dan model tidak tersedia. _(test Flutter: reload outbox, hidrasi jam setelah restart, flush gagal, respons 5xx, penolakan server, duplikasi backend; uji perangkat fisik belum)_
+
+### Definition of Done
+Presensi offline disimpan secara tahan restart dan tersinkron tanpa duplikasi. Status lokal tidak disamakan dengan penerimaan final oleh server. Keputusan face recognition telah dievaluasi pada dataset yang mewakili penggunaan sebenarnya.
+
+### Status backend — 2026-11-01
+Backend Phase 4 (kontrak + sinkronisasi) selesai, model wajah belum:
+
+- `POST /face/enroll`, `GET /face/enrollments/{id}`, `GET /face/templates`, `POST /face/templates/{id}/revoke`, `DELETE /face/templates/{id}`.
+- `POST /sync/attendance`, `GET /sync/attendance/{id}`; batch idempotent, event idempotent, status per event.
+- Enrollment tetap `pending` sampai provider/model wajah tersedia.
+- Verifikasi: `php artisan test` → 101 passed (456 assertions), termasuk run langsung terhadap PostgreSQL 17 di Docker.
+
+### Status Flutter — 2026-11-01
+Klien Phase 4 terhubung ke kontrak backend (PR HadirMetrik #12, ditinjau ulang di #13):
+
+- `FaceEnrollment`/`FaceTemplate` + layar `Data Wajah`; kartu profil tidak lagi mengklaim "Terdaftar · 5 sudut".
+- `FaceCapture` mengirim 5 sampel; hasil ditampilkan sebagai `Menunggu verifikasi`, bukan terverifikasi. Upload gagal dilaporkan jujur dan tidak pernah ditampilkan sebagai terverifikasi.
+- Outbox tahan restart (`shared_preferences`) menyimpan event dan batch key, dibatasi per akun, dan dipulihkan saat aplikasi dibuka. `recordClock` menguras antrean lebih dulu, menyimpan ke outbox saat jaringan gagal atau server 5xx, dan tidak mengulang event yang ditolak server.
+- `occurred_at` dikirim sebagai UTC eksplisit; batch key hanya dirotasi setelah semua event dijawab server.
+- `SyncCard` dan layar absen menampilkan jumlah event tertunda, event `pending_review`, serta penolakan server.
+- Verifikasi: `flutter test` → 53 passed; `flutter analyze` → 3 temuan lama; `flutter build apk --debug` → sukses.
+- Belum: inferensi/liveness dan uji perangkat fisik offline. Retry backoff berbatas dan device id per-install sudah tersedia.
+
+---
+
+## 8. Phase 5 — M5: Manajemen Tugas
+
+### Pekerjaan
+- [x] HR membuat dan mengubah tugas. _(backend: `POST /hr/tasks`, `GET /hr/tasks`; edit belum)_
+- [x] Menetapkan penerima, prioritas, dan tenggat waktu. _(`assignee_ids`, `priority`, `due_at`)_
+- [x] Karyawan melihat tugas dan memperbarui progres. _(`GET /tasks`, `GET /tasks/{id}`, `POST /tasks/{id}/start`, `PATCH /tasks/{id}/progress`)_
+- [x] Checklist dan lampiran/bukti kerja bila diperlukan. _(template checklist, `POST /tasks/{id}/attachments`, bukti wajib saat `requires_photo_proof`)_
+- [x] Submission, review, approval, dan request revision. _(`POST /tasks/{id}/submissions`, `POST /hr/task-submissions/{id}/review`)_
+- [ ] Notifikasi opsional untuk assignment dan perubahan status. _(slice berikutnya bersama integrasi Flutter)_
+
+### Definition of Done
+Transisi status tugas hanya dapat dilakukan oleh aktor yang berwenang; semua submission dan keputusan review tersimpan serta bisa ditelusuri.
+
+### Status backend — 2026-11-03
+Backend Phase 5 selesai sebagai modul `App\Modules\Tasks`:
+
+- Tabel `tasks`, `task_assignments`, `task_submissions`, `task_attachments`, `task_comments`; status hidup per assignment.
+- Endpoint HR: buat/daftar tugas, opsi prioritas, batalkan tugas, nilai submission.
+- Endpoint karyawan: daftar/detail tugas, mulai, progres, submit, komentar, unggah lampiran privat.
+- Lampiran privat di disk `local`; whitelist `jpg/jpeg/png/pdf/docx/xlsx`, maksimum 10 MB.
+- Review hanya oleh pembuat tugas atau HR/admin; pembatalan hanya oleh pembuat atau admin.
+- Verifikasi: `php artisan test` → 147 passed (618 assertions) pada SQLite dan PostgreSQL 17.
+- Berikutnya: integrasi Flutter Phase 5 dan notifikasi in-app.
+
+---
+
+## 9. Phase 6 — M6: Pengajuan Cuti, Izin, dan Lembur
+
+### Pekerjaan
+- [x] Form pengajuan dengan field berbeda sesuai jenis pengajuan. _(`cuti` [tahunan, khusus], `izin` [pribadi, sakit, dinas_luar], `lembur`)_
+- [x] Validasi tanggal, jam lembur, kuota cuti tahunan, dan field wajib. _(`INSUFFICIENT_LEAVE_QUOTA`, `EVIDENCE_REQUIRED`)_
+- [x] Lampiran privat jika diperlukan. _(surat dokter untuk sakit > 1 hari, surat dinas luar, disimpan di disk `local`)_
+- [x] Daftar pengajuan, ringkasan kuota, dan status. _(`GET /requests/summary`, `GET /requests`, `GET /requests/{id}`)_
+- [x] Two-step approval workflow (Atasan Langsung -> HR) dengan alasan penolakan wajib $\ge$ 20 karakter. _(`POST /requests/{id}/approvals/{step}`, `GET /approvals`)_
+- [x] Pembatalan oleh karyawan dan pengajuan ulang revisi. _(`POST /requests/{id}/cancel`, `POST /requests/{id}/resubmit`)_
+- [x] Integrasi Flutter frontend `LeavePage`, `LeaveForm`, `LeavePreview`, dan model `LeaveSummary` / `AdministrativeRequestItem`.
+
+### Definition of Done
+Pengajuan dapat dilacak dari submit hingga keputusan; request ganda dan keputusan berulang ditangani; file lampiran tidak dapat diakses pengguna tanpa izin.
+
+### Status implementasi — 2026-11-19
+- **Backend:** Modul `App\Modules\Requests` lengkap (Models `AdministrativeRequest`, `RequestApproval`, `RequestAttachment`, Use Cases `CreateRequest`, `DecideApprovalStep`, `CancelRequest`, `ResubmitRequest`, `GetLeaveSummary`, Controllers, Form Requests, dan Presenters).
+- **Verifikasi Backend:** 155 passed (657 assertions) pada PHP 8.4 + SQLite (`php artisan test`).
+- **Frontend (Flutter):** Typed models `LeaveSummary`, `AdministrativeRequestItem`, API client methods di `lib/api.dart`, interaksi dinamis di `lib/screens/leave.dart`.
+- **Verifikasi Frontend:** 68 passed (0 failures) (`flutter test --no-pub`).
+
+---
+
+## 10. Phase 7 — M7: Transparansi Gaji
+
+### Keputusan wajib lebih dulu
+Tetapkan apakah HadirMetrik hanya menampilkan slip gaji final dari HR/payroll atau juga menghitung payroll. Rekomendasi baseline: mulai dari **menampilkan data gaji final yang sudah divalidasi**, bukan membangun mesin payroll penuh sebelum aturan penggajian jelas.
+
+### Pekerjaan
+- [x] Model periode dan salary statement.
+- [x] Rincian gaji pokok, tunjangan, lembur, potongan, dan gaji bersih.
+- [x] Import/input data dan publikasi oleh role payroll yang berwenang.
+- [x] Riwayat periode dan tampilan/download slip jika diperlukan.
+- [x] Uji authorization agar karyawan hanya dapat melihat gajinya sendiri.
+
+### Definition of Done
+Nilai bersumber dari data payroll yang disetujui; komponen dihitung/disimpan dengan tipe numerik yang tepat; akses lintas karyawan ditolak; perubahan publikasi tercatat.
+
+### Status implementasi — 2026-11-19
+- **Backend:** Modul `App\Modules\Payroll` lengkap (`PayrollPeriod`, `SalaryStatement`, `SalaryComponent`, `SalaryPublicationEvent`, Use Cases generate, review, approve, publish, Controllers, Form Requests, dan Tests).
+- **Verifikasi Backend:** 161 passed pada PHP 8.4 (`artisan test`).
+- **Frontend (Flutter):** Typed models `SalaryStatementSummary`, `SalaryStatementDetail`, API client methods di `lib/api.dart`, interaksi dinamis di `lib/screens/me.dart`.
+- **Verifikasi Frontend:** 71 passed (`flutter test --no-pub`).
+
+---
+
+## 11. Phase 8 — M8: Dashboard dan Monitoring HR
+
+### Pekerjaan
+- [x] Ringkasan jumlah hadir, terlambat, dan belum check-out (`GET /api/v1/hr/dashboard/summary`).
+- [x] Tren kehadiran dan antrean koreksi/approval (`GET /api/v1/hr/dashboard/trends`).
+- [x] Lokasi presensi sesuai kebijakan privasi dan otorisasi (`GET /api/v1/hr/monitoring/live-attendance`).
+- [x] Filter tanggal, divisi, lokasi, serta status.
+- [x] Export laporan presensi CSV (`GET /api/v1/hr/dashboard/export-attendance`).
+- [x] Pelacakan dan penanganan insiden keamanan (`GET & POST /api/v1/hr/monitoring/incidents`).
+
+### Definition of Done
+Metrik dapat ditelusuri ke catatan sumber; query/report dibatasi oleh scope HR; fitur lokasi tidak mengumpulkan atau menampilkan data melebihi kebijakan yang disetujui.
+
+### Status implementasi — 2026-11-19
+- **Backend:** Modul `App\Modules\Attendance` dilengkapi dengan `HrDashboardController` dan `HrMonitoringController` dengan otorisasi `hr.role`.
+- **Verifikasi Backend:** 168 passed (820 assertions) pada PHP 8.4 (`artisan test`).
+- **Frontend (Flutter):** Typed models `HrDashboardSummary`, `HrTrendItem`, `HrDivisionBreakdownItem`, `LiveAttendanceItem`, `SecurityIncidentItem`, API methods di `lib/api.dart`, dynamic wiring di `lib/screens/hr_main.dart` dan `lib/screens/hr_people.dart`.
+- **Verifikasi Frontend:** 78 passed (`flutter test --no-pub`).
+
+---
+
+## 12. Phase 9 — M9: Production Readiness
+
+- [ ] Authorization test untuk setiap resource sensitif.
+- [ ] Rate limiting, validasi upload, proteksi replay, dan pemeriksaan dependency.
+- [ ] Uji beban pada puncak check-in/check-out.
+- [ ] Backup database dan uji restore.
+- [ ] Monitoring log, error, latency, queue backlog, dan kegagalan sync.
+- [ ] TLS/domain/API routing dan pembatasan akses service internal.
+- [ ] Kebijakan retensi/penghapusan untuk biometrik, lokasi, lampiran, dan data gaji.
+- [ ] Prosedur incident response, deployment rollback, serta dokumentasi operasional.
+- [ ] Review kewajiban UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi dan aturan lain yang relevan sebelum produksi.
+
+---
+
+## 13. Backlog Prioritas Sekarang
+
+Daftar ini adalah pekerjaan konkret yang dapat langsung dibuat sebagai issue GitHub/GitLab.
+
+### Epic: `AUTH — Authentication MVP`
+
+1. `AUTH-01` — Sepakati kontrak OpenAPI untuk register/login/me/logout. ✅ `docs/openapi/auth.yaml`.
+2. `AUTH-02` — Siapkan migration `users` dan relasi `employees`. ✅ termasuk kolom `users.role`.
+3. `AUTH-03` — Konfigurasi Laravel Sanctum API tokens. ✅
+4. `AUTH-04` — Seed akun HR development dan data employee uji tanpa credential hard-coded. ✅ password dari variabel `SEED_*`.
+5. `AUTH-05` — Implementasi `POST /api/v1/login`. ✅
+6. `AUTH-06` — Implementasi middleware auth dan `GET /api/v1/me`. ✅
+7. `AUTH-07` — Implementasi `POST /api/v1/logout` dan pencabutan token. ✅
+8. `AUTH-08` — Implementasi register/aktivasi terkontrol. ✅
+9. `AUTH-09` — Tambahkan rate limit dan feature tests backend. ✅ 26 tes lulus.
+10. `AUTH-10` — Buat Flutter `ApiClient`, auth model, dan repository. ⬜
+11. `AUTH-11` — Buat UI Login dan integrasi API. ⬜
+12. `AUTH-12` — Simpan/pulihkan token dengan secure storage. ⬜
+13. `AUTH-13` — Buat UI Register dan integrasi API. ⬜
+14. `AUTH-14` — Tambahkan logout, guard navigasi, dan session restoration. ⬜
+15. `AUTH-15` — Uji end-to-end register → login → `/me` → restart app → logout. ⬜
+
+> Catatan: `AUTH-05`–`AUTH-08` pada draf awal menulis path `/auth/*`; kontrak
+> final memakai prefix `/api/v1` sesuai `docs/openapi/auth.yaml`.
+
+### Urutan branch yang disarankan
+
+Jangan memakai branch permanen `fe` dan `be` sebagai pengganti folder proyek. Gunakan branch pekerjaan yang bisa di-merge:
+
+```text
+main
+├── feature/phase-0-foundation     # fondasi backend + kontrak API (PR #2)
+└── feature/auth-modular-monolith  # Phase 1 backend, di-stack di atas phase-0 (PR #3)
+    └── feature/auth-flutter       # integrasi M1 (belum dibuat)
+```
+
+Jika developer backend dan Flutter bekerja paralel, sepakati kontrak API pada `AUTH-01` terlebih dahulu. Backend dapat memakai contoh JSON kontrak untuk membuat test; Flutter dapat membuat repository/API client dengan kontrak sama.
+
+> PR #3 masih berbasis `feature/phase-0-foundation` karena PR #2 belum di-merge.
+> Setelah PR #2 masuk ke `main`, ubah base PR #3 menjadi `main` sebelum merge.
+
+---
+
+## 14. Acceptance Checklist untuk Demo Login/Register
+
+MVP auth dianggap siap didemokan jika:
+
+- [x] Akun uji tersedia melalui seeder yang aman.
+- [x] Pengguna yang memenuhi syarat dapat mendaftar/aktivasi. _(terverifikasi di level API)_
+- [ ] Pengguna dapat login melalui Flutter yang benar-benar memanggil Laravel API.
+- [ ] Login gagal menampilkan pesan yang wajar, tanpa crash. _(backend sudah mengembalikan pesan aman; UI Flutter menyusul)_
+- [ ] Setelah login, aplikasi menampilkan nama/identitas dari endpoint `/me`.
+- [ ] Setelah aplikasi ditutup dan dibuka kembali, sesi dipulihkan dengan validasi ke server.
+- [x] Logout membuat token lama tidak lagi bisa digunakan.
+- [x] Endpoint protected menolak request tanpa autentikasi.
+- [x] Role tidak bisa dimanipulasi dari payload klien.
+- [x] Tes backend untuk happy path dan failure path lulus.
+
+---
+
+## 15. Referensi Implementasi
+
+- Laravel Sanctum, autentikasi API token untuk klien mobile dan API: https://laravel.com/docs/sanctum
+- `flutter_secure_storage`, penyimpanan key-value sensitif menggunakan mekanisme secure storage platform: https://pub.dev/packages/flutter_secure_storage
+
+Versi package dan konfigurasi aktual harus disesuaikan dengan versi Flutter, Dart, PHP, dan Laravel yang dipilih proyek.

@@ -1,0 +1,10 @@
+# Local agent & graph artifacts
+/.agents/
+/graphify-out/
+
+# Root debug screenshots
+/*.png
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,23 @@
+<?php
+
+namespace App\Modules\Employees\Contracts;
+
+use App\Modules\Employees\Contracts\Data\EmployeeSummary;
+
+/**
+ * Published contract: read access to HR employee records.
+ */
+interface EmployeeDirectory
+{
+    public function findById(int $id): ?EmployeeSummary;
+
+    public function findByEmployeeNumber(string $employeeNumber): ?EmployeeSummary;
+
+    public function findByUserId(int $userId): ?EmployeeSummary;
+
+    /**
+     * @param  list<int>  $ids
+     * @return list<EmployeeSummary>
+     */
+    public function findActiveByIds(array $ids): array;
+}

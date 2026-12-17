@@ -1,0 +1,237 @@
+openapi: 3.1.0
+info:
+  title: HadirMetrik API v1
+  version: 1.3.0
+  description: >
+    Kontrak API lengkap HadirMetrik (Auth, Onboarding, Presensi GPS & Face Recognition,
+    Offline Sync, Tugas, Pengajuan Cuti/Izin/Lembur, Slip Gaji, Dashboard/Monitoring/Pengaturan HR).
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: SanctumToken
+  schemas:
+    ApiSuccess:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          type: object
+    ApiError:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        errors:
+          type: object
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Health check aplikasi & database
+      responses:
+        '200': { description: OK }
+  /login:
+    post:
+      tags: [Auth]
+      summary: Login karyawan / HR dengan email atau nomor karyawan (HM-####)
+      responses:
+        '200': { description: Token Sanctum + profil user }
+        '422': { description: Kredensial tidak valid }
+  /logout:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Cabut token Sanctum aktif
+      responses:
+        '200': { description: Logout berhasil }
+  /me:
+    get:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Data akun aktif
+      responses:
+        '200': { description: OK }
+  /change-password:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Ubah password (wajib pada login pertama dengan password sementara)
+      responses:
+        '200': { description: Password berhasil diubah }
+  /invitations/{token}/accept:
+    post:
+      tags: [Onboarding]
+      security: [{ bearerAuth: [] }]
+      summary: Terima undangan enrollment wajah oleh karyawan yang sedang login
+      responses:
+        '200': { description: Undangan diterima }
+  /me/profile:
+    get:
+      tags: [Profile]
+      security: [{ bearerAuth: [] }]
+      summary: Ambil profil karyawan aktif
+      responses:
+        '200': { description: OK }
+    patch:
+      tags: [Profile]
+      security: [{ bearerAuth: [] }]
+      summary: Perbarui profil karyawan
+      responses:
+        '200': { description: Profil diperbarui }
+  /clock/today:
+    get:
+      tags: [Attendance]
+      security: [{ bearerAuth: [] }]
+      summary: Status presensi & shift hari ini
+      responses:
+        '200': { description: OK }
+  /clock-in:
+    post:
+      tags: [Attendance]
+      security: [{ bearerAuth: [] }]
+      summary: Clock-in dengan GPS, device binding, dan verifikasi wajah ML (SCRFD + ArcFace + Liveness)
+      responses:
+        '200': { description: Clock-in berhasil }
+        '422': { description: Verifikasi wajah/liveness/geofence ditolak }
+  /clock-out:
+    post:
+      tags: [Attendance]
+      security: [{ bearerAuth: [] }]
+      summary: Clock-out dengan GPS dan verifikasi wajah ML
+      responses:
+        '200': { description: Clock-out berhasil }
+  /history:
+    get:
+      tags: [Attendance]
+      security: [{ bearerAuth: [] }]
+      summary: Riwayat presensi karyawan
+      responses:
+        '200': { description: OK }
+  /face/enroll:
+    post:
+      tags: [Face]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar 5 sudut wajah & ekstrak embedding 512-D ArcFace
+      responses:
+        '201': { description: Template wajah tersimpan }
+  /face/templates:
+    get:
+      tags: [Face]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar template biometrik wajah karyawan
+      responses:
+        '200': { description: OK }
+  /face/templates/{id}/revoke:
+    post:
+      tags: [Face]
+      security: [{ bearerAuth: [] }]
+      summary: Cabut template wajah aktif
+      responses:
+        '200': { description: Template dicabut }
+  /sync/attendance:
+    post:
+      tags: [Sync]
+      security: [{ bearerAuth: [] }]
+      summary: Sinkronisasi batch event presensi offline (idempotent)
+      responses:
+        '200': { description: Hasil sinkronisasi per event }
+  /tasks:
+    get:
+      tags: [Tasks]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar tugas karyawan
+      responses:
+        '200': { description: OK }
+  /tasks/{id}/submissions:
+    post:
+      tags: [Tasks]
+      security: [{ bearerAuth: [] }]
+      summary: Kirim bukti penyelesaian tugas
+      responses:
+        '201': { description: Bukti terkirim }
+  /requests:
+    get:
+      tags: [Requests]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar pengajuan cuti, izin, sakit, dinas luar, dan lembur
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [Requests]
+      security: [{ bearerAuth: [] }]
+      summary: Buat pengajuan administratif baru
+      responses:
+        '201': { description: Pengajuan dibuat }
+  /approvals:
+    get:
+      tags: [Requests]
+      security: [{ bearerAuth: [] }]
+      summary: Antrean persetujuan atasan / HR
+      responses:
+        '200': { description: OK }
+  /salary-statements:
+    get:
+      tags: [Payroll]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar slip gaji karyawan sendiri
+      responses:
+        '200': { description: OK }
+  /hr/employees:
+    get:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar karyawan (scope HR)
+      responses:
+        '200': { description: OK }
+    post:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Tambah karyawan baru & kirim undangan
+      responses:
+        '201': { description: Karyawan dibuat }
+  /hr/dashboard/summary:
+    get:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Ringkasan kehadiran harian HR
+      responses:
+        '200': { description: OK }
+  /hr/monitoring/live-attendance:
+    get:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Monitoring lokasi presensi live
+      responses:
+        '200': { description: OK }
+  /hr/monitoring/incidents:
+    get:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Daftar insiden keamanan (fake GPS, root, gagal wajah/liveness)
+      responses:
+        '200': { description: OK }
+  /hr/settings:
+    get:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Ambil konfigurasi perusahaan termasuk ON/OFF wajah, driver ML, threshold, liveness, dan geofence
+      responses:
+        '200': { description: OK }
+    put:
+      tags: [HR]
+      security: [{ bearerAuth: [] }]
+      summary: Perbarui konfigurasi perusahaan (tercatat di audit_logs)
+      responses:
+        '200': { description: Pengaturan disimpan }
